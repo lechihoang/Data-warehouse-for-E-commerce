@@ -9,7 +9,7 @@ This project simulates an End-to-End Data Engineering and Business Intelligence 
 
 - **Apache Airflow** – for ETL orchestration, scheduling, and dependency management.
 - **Apache Spark** – for scalable and distributed data processing, cleaning, and transforming raw data into dimensional models.
-- **PostgreSQL** – acting as both the Staging area (Raw Data) and the Data Warehouse (Processed Star Schema).
+- **PostgreSQL** – acting as the Data Warehouse (Star Schema under the `dwh` schema).
 - **Metabase** – for Business Intelligence (BI), querying the Data Warehouse, and building interactive Executive Dashboards.
 - **Docker Compose** – for containerization and seamless deployment.
 
@@ -17,20 +17,22 @@ This project simulates an End-to-End Data Engineering and Business Intelligence 
 
 ## System Architecture
 
-The entire Extract, Transform, Load (ETL) process is managed via Apache Airflow DAGs.
-
+The entire **Extract, Transform, Load (ETL) process** is managed via Apache Airflow DAGs. The pipeline separates the three stages cleanly: data is read from CSV, transformed in Spark, persisted to Parquet as an intermediate medium, and finally loaded into the data warehouse. Raw data is never written to the database.
 
 ```plaintext
-[Kaggle Dataset (CSV)] 
+[Kaggle Dataset (CSV)]
            |
            v
-[Apache Airflow (DAG Scheduler)]
+[Apache Airflow: Extract task] --> CSV files on local disk (data/raw)
            |
            v
-[PostgreSQL (Staging Schema)]
+[Apache Airflow: Transform tasks (9 Spark jobs in parallel)]
            |
            v
-[Apache Spark (Data Transformation)]
+[Parquet files on local disk (data/processed)] 
+           |
+           v
+[Apache Airflow: Load tasks (9 jobs in parallel)]
            |
            v
 [PostgreSQL (DWH Schema - SCD Type 1)]
@@ -39,10 +41,10 @@ The entire Extract, Transform, Load (ETL) process is managed via Apache Airflow 
 [Metabase (Executive Dashboard)]
 ```
 
-### Pipeline Stages:
-1. **Extract**: Downloads the Olist dataset from Kaggle and loads the raw CSV files directly into the `staging` schema of PostgreSQL.
-2. **Transform**: PySpark jobs run in parallel to clean data, handle missing values, calculate metrics (e.g., `delivery_delay_days`), and reshape the normalized structure into a Star Schema.
-3. **Load**: The transformed data is loaded into the `dwh` schema using SCD Type 1 (Upsert). Indexes are automatically created for optimized BI querying.
+### Pipeline Stages
+1. **Extract** — downloads the Olist dataset from Kaggle and stores the raw CSV files in `/opt/airflow/data/raw`. The database is not touched at this stage.
+2. **Transform** — PySpark jobs run in parallel. They read CSVs directly, clean data, handle missing values, calculate metrics (e.g. `delivery_delay_days`), and reshape the normalized structure into a star schema. The transformed data is written to Parquet files in `/opt/airflow/data/processed`.
+3. **Load** — a separate set of tasks reads each Parquet file produced by Transform and loads it into the `dwh` schema of PostgreSQL using SCD Type 1 (overwrite). Indexes are created on the larger fact tables to keep BI queries fast.
 
 ---
 
@@ -180,10 +182,10 @@ To resolve the querying bottlenecks, Spark transforms the data into an OLAP-opti
    docker-compose up -d
    ```
 3. Access **Apache Airflow** at `http://localhost:8080`.
-   - Login credentials: `airflow` / `airflow`.
-   - Unpause and trigger the `etl_pipeline` DAG.
+   - Login credentials: `admin` / `admin`.
+   - Unpause and trigger the `etl_pipeline` DAG. The pipeline has three stages: **Extract** (one task), **Transform** (nine parallel Spark jobs), and **Load** (nine parallel jobs).
    ![Airflow DAG Workflow](./static/dag.png)
-4. Wait for the `Load` tasks to finish.
+4. Wait for the `Load` tasks to finish. Intermediate Parquet files are written to `/opt/airflow/data/processed`.
 5. Access **Metabase** at `http://localhost:3000`.
    - Complete the initial account setup.
    - Connect Metabase to PostgreSQL (`Host: postgres`, `DB: airflow`, `User: airflow`, `Schema: dwh`).

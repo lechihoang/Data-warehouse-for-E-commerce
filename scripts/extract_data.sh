@@ -1,15 +1,19 @@
 #!/bin/bash
-# Lệnh tải bộ data olist từ Kaggle theo yêu cầu của bạn
-mkdir -p /opt/airflow/data/raw
+# Downloads the Olist Brazilian e-commerce dataset from Kaggle and
+# extracts the CSV files into the local data directory.
+set -euo pipefail
+
+RAW_DIR="/opt/airflow/data/raw"
+ZIP_PATH="/opt/airflow/data/brazilian-ecommerce.zip"
+DATASET_URL="https://www.kaggle.com/api/v1/datasets/download/olistbr/brazilian-ecommerce?datasetVersionNumber=7"
+
+mkdir -p "${RAW_DIR}"
 
 echo "Downloading dataset from Kaggle..."
-curl -L -o /opt/airflow/data/brazilian-ecommerce.zip \
-  https://www.kaggle.com/api/v1/datasets/download/olistbr/brazilian-ecommerce?datasetVersionNumber=7
+curl -L -o "${ZIP_PATH}" "${DATASET_URL}"
 
-echo "Extracting zip file using Python..."
-python3 -c "import zipfile; zipfile.ZipFile('/opt/airflow/data/brazilian-ecommerce.zip', 'r').extractall('/opt/airflow/data/raw/')"
+echo "Extracting zip file..."
+python3 -c "import zipfile; zipfile.ZipFile('${ZIP_PATH}', 'r').extractall('${RAW_DIR}/')"
 
-# Dọn dẹp file zip
-rm /opt/airflow/data/brazilian-ecommerce.zip
-
-echo "Extraction complete!"
+rm "${ZIP_PATH}"
+echo "Extraction complete."
