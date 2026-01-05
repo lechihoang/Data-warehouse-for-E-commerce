@@ -1,55 +1,59 @@
+"""Build the payments fact table.
+
+Each row in the source represents a single payment installment on an order.
+The order context (``customer_id``, purchase timestamp) is attached so the
+fact can be sliced without joining back to the orders table.
+"""
 import logging
 
 from pyspark.sql import SparkSession
+from pyspark.sql.functions import col, to_date
 
-def run():
-    spark = SparkSession.builder \
-        .appName("Olist_Transform_Dim_Payments") \
-        .config('spark.jars.packages', 'org.postgresql:postgresql:42.6.0') \
+RAW_DIR = "/opt/airflow/data/raw"
+PARQUET_DIR = "/opt/airflow/data/processed"
+
+def run() -> None:
+    spark = (
+        SparkSession.builder
+        .appName("Olist_Transform_Fact_Payments")
+        .config("spark.jars.packages", "org.postgresql:postgresql:42.6.0")
         .getOrCreate()
-        
-    payments = spark.read.format("jdbc") \
-        .option("driver", "org.postgresql.Driver") \
-        .option("url", "jdbc:postgresql://postgres:5432/airflow") \
-        .option("dbtable", "staging.stg_payments") \
-        .option("user", "airflow") \
-        .option("password", "airflow") \
-        .load()
-        
-    orders = spark.read.format("jdbc") \
-        .option("driver", "org.postgresql.Driver") \
-        .option("url", "jdbc:postgresql://postgres:5432/airflow") \
-        .option("dbtable", "staging.stg_orders") \
-        .option("user", "airflow") \
-        .option("password", "airflow") \
-        .load()
-        
-    # Join to get order context (customer, purchase date)
-    from pyspark.sql.functions import col, to_date
-    fact = payments.join(orders, on="order_id", how="inner")
-    
-    fact_transformed = fact.withColumn("order_purchase_date_fk", to_date(col("order_purchase_timestamp"))) \
-                           .withColumn("order_purchase_timestamp", col("order_purchase_timestamp").cast("timestamp")) \
-                           .select(
-                               "order_id", 
-                               "payment_sequential", 
-                               "payment_type", 
-                               "payment_installments", 
-                               "payment_value", 
-                               "customer_id", 
-                               "order_purchase_date_fk", 
-                               "order_purchase_timestamp"
-                           )
-                           
-    fact_transformed.write.format("jdbc") \
-        .option("driver", "org.postgresql.Driver") \
-        .option("url", "jdbc:postgresql://postgres:5432/airflow") \
-        .option("dbtable", "public.tmp_fact_payments") \
-        .option("user", "airflow") \
-        .option("password", "airflow") \
-        .mode("overwrite") \
-        .save()
+    )
+
+    payments_df = spark.read.csv(
+        f"{RAW_DIR}/olist_order_payments_dataset.csv",
+        header=True,
+        inferSchema=True,
+    )
+    orders_df = spark.read.csv(
+        f"{RAW_DIR}/olist_orders_dataset.csv",
+        header=True,
+        inferSchema=True,
+    )
+
+    fact_df = (
+        payments_df
+        # Inner join: a payment without an order is not analytically useful.
+        .join(orders_df, on="order_id", how="inner")
+        .withColumn("order_purchase_date_fk", to_date(col("order_purchase_timestamp")))
+        .withColumn("order_purchase_timestamp", col("order_purchase_timestamp").cast("timestamp"))
+        .select(
+            "order_id",
+            "payment_sequential",
+            "payment_type",
+            "payment_installments",
+            "payment_value",
+            "customer_id",
+            "order_purchase_date_fk",
+            "order_purchase_timestamp",
+        )
+    )
+
+    fact_df.write.mode("overwrite").parquet(f"{PARQUET_DIR}/fact_payments")
+
     spark.stop()
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     run()

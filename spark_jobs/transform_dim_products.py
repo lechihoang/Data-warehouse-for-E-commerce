@@ -1,44 +1,51 @@
+"""Build the product dimension, joining category translations onto product attributes.
+
+The raw products table stores category names only in Portuguese; the
+translation table maps them to English. The volume column is derived to
+give BI a single physical-size metric.
+"""
 import logging
 
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col
 
-def run():
-    spark = SparkSession.builder \
-        .appName("Olist_Transform_Dim_Products") \
-        .config('spark.jars.packages', 'org.postgresql:postgresql:42.6.0') \
+RAW_DIR = "/opt/airflow/data/raw"
+PARQUET_DIR = "/opt/airflow/data/processed"
+
+def run() -> None:
+    spark = (
+        SparkSession.builder
+        .appName("Olist_Transform_Dim_Products")
+        .config("spark.jars.packages", "org.postgresql:postgresql:42.6.0")
         .getOrCreate()
-        
-    df_prod = spark.read.format("jdbc") \
-        .option("driver", "org.postgresql.Driver") \
-        .option("url", "jdbc:postgresql://postgres:5432/airflow") \
-        .option("dbtable", "staging.stg_products") \
-        .option("user", "airflow") \
-        .option("password", "airflow") \
-        .load()
-        
-    df_trans = spark.read.format("jdbc") \
-        .option("driver", "org.postgresql.Driver") \
-        .option("url", "jdbc:postgresql://postgres:5432/airflow") \
-        .option("dbtable", "staging.stg_product_category_name_translation") \
-        .option("user", "airflow") \
-        .option("password", "airflow") \
-        .load()
-        
-    df_joined = df_prod.join(df_trans, on="product_category_name", how="left")
-    
-    df_transformed = df_joined.withColumn("product_volume_cm3", 
-                                          col("product_length_cm") * col("product_height_cm") * col("product_width_cm"))
-                       
-    df_transformed.write.format("jdbc") \
-        .option("driver", "org.postgresql.Driver") \
-        .option("url", "jdbc:postgresql://postgres:5432/airflow") \
-        .option("dbtable", "public.tmp_dim_products") \
-        .option("user", "airflow") \
-        .option("password", "airflow") \
-        .mode("overwrite") \
-        .save()
+    )
+
+    products_df = spark.read.csv(
+        f"{RAW_DIR}/olist_products_dataset.csv",
+        header=True,
+        inferSchema=True,
+    )
+    translations_df = spark.read.csv(
+        f"{RAW_DIR}/product_category_name_translation.csv",
+        header=True,
+        inferSchema=True,
+    )
+
+    enriched_df = (
+        products_df
+        # Left join so products whose category is not translated are still kept.
+        .join(translations_df, on="product_category_name", how="left")
+        .withColumn(
+            "product_volume_cm3",
+            col("product_length_cm") * col("product_height_cm") * col("product_width_cm"),
+        )
+    )
+
+    enriched_df.write.mode("overwrite").parquet(f"{PARQUET_DIR}/dim_products")
+
     spark.stop()
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     run()
